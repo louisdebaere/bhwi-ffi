@@ -162,7 +162,7 @@ fn unlock_registration_and_descriptor_display_use_actual_specter_dispatch() {
         } else if refusal {
             assert!(matches!(result, Err(HwiError::UserRefused)));
         } else {
-            assert!(result.is_err());
+            assert!(matches!(result, Err(HwiError::Device { .. })));
         }
     }
     for change in [false, true] {

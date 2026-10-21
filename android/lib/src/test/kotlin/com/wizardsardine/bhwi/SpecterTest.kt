@@ -125,7 +125,7 @@ class SpecterTest {
             val session = HwiSession.specterUsb(stream, Network.TESTNET)
             try {
                 if (refusal) assertFailsWith<HwiException.UserRefused> { session.registerWallet(policy.name, descriptor) }
-                else assertFailsWith<HwiException.InvalidInput> { session.registerWallet(policy.name, descriptor) }
+                else assertFailsWith<HwiException.Device> { session.registerWallet(policy.name, descriptor) }
                 // Framing completed: a protocol-level refusal is not stale serial state.
                 assertEquals("f5acc2fd", session.getMasterFingerprint())
             } finally { session.disconnect() }

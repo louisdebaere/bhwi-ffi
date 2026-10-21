@@ -201,7 +201,7 @@ class TrezorKeepkeyTest {
     }
 
     @Test
-    fun `PIN false rejection and typed cancellation are not success`() = runBlocking<Unit> {
+    fun `typed PIN rejection and cancellation are distinct failures`() = runBlocking<Unit> {
         for (keepkey in listOf(false, true)) {
             val steps = if (keepkey) listOf(19 to v1Frame(3, byteArrayOf(8, 7))) else listOf(
                 19 to v1Frame(3, byteArrayOf(8, 7)), 55 to featuresReply(false, "1"),
@@ -210,7 +210,7 @@ class TrezorKeepkeyTest {
             val rejected = session(keepkey, rejectedChannel)
             try {
                 rejected.configurePassphrase(null, false)
-                assertFalse(rejected.sendPin("1234"))
+                assertFailsWith<HwiException.AuthRefused> { rejected.sendPin("1234") }
             } finally { rejected.disconnect() }
             rejectedChannel.checkComplete()
             for (code in listOf(4, 6)) {
@@ -218,7 +218,7 @@ class TrezorKeepkeyTest {
                 val refused = session(keepkey, channel)
                 try {
                     refused.configurePassphrase(null, false)
-                    assertFailsWith<HwiException.AuthRefused> { refused.sendPin("1234") }
+                    assertFailsWith<HwiException.UserRefused> { refused.sendPin("1234") }
                 }
                 finally { refused.disconnect() }
                 channel.checkComplete()

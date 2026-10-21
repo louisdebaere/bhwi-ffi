@@ -122,7 +122,7 @@ pub fn derive_addresses(
     let mut entries = Vec::with_capacity(count as usize);
     for index in start..end {
         let address = branch
-            .derive_at_index(index)
+            .at_derivation_index(index)
             .map_err(|e| HwiError::invalid(e.to_string()))?
             .derived_descriptor(&secp)
             .address(network)

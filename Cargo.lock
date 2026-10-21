@@ -149,8 +149,9 @@ checksum = "32637268377fc7b10a8c6d51de3e7fba1ce5dd371a96e342b34e6078db558e7f"
 
 [[package]]
 name = "bhwi"
-version = "0.0.1"
-source = "git+https://github.com/trevarj/bhwi?rev=baa7111d6fb76cc0da02c907ddbb75856e4aac8c#baa7111d6fb76cc0da02c907ddbb75856e4aac8c"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54b663dbcd5678d579eaea4082dc357a14cc259fe4fecb9c7ab108c124683414"
 dependencies = [
  "aes",
  "base64ct",
@@ -180,8 +181,9 @@ dependencies = [
 
 [[package]]
 name = "bhwi-async"
-version = "0.0.1"
-source = "git+https://github.com/trevarj/bhwi?rev=baa7111d6fb76cc0da02c907ddbb75856e4aac8c#baa7111d6fb76cc0da02c907ddbb75856e4aac8c"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "152d303a4b207fb91d2f773b37db69429fa59c24e3c35ca4deb55409b9825daf"
 dependencies = [
  "async-trait",
  "bhwi",
@@ -899,8 +901,9 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
 name = "miniscript"
-version = "13.0.0"
-source = "git+https://github.com/rust-bitcoin/rust-miniscript.git?rev=ff4732e5#ff4732e5f75aa555682343cb180fa72ee3e8e9d5"
+version = "13.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d79651cdf97eaf4d1e4478bfdf49fed1d8df3b24f8e60349e154ba156032a8b"
 dependencies = [
  "bech32",
  "bitcoin",

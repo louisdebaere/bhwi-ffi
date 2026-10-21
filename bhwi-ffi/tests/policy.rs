@@ -1349,8 +1349,8 @@ mod firmware {
             .into_single_descriptors()
             .unwrap()
             .into_iter();
-        let receive = branches.next().unwrap().derive_at_index(0).unwrap();
-        let change = branches.next().unwrap().derive_at_index(0).unwrap();
+        let receive = branches.next().unwrap().at_derivation_index(0).unwrap();
+        let change = branches.next().unwrap().at_derivation_index(0).unwrap();
         let receive_script = receive.derived_descriptor(&secp).script_pubkey();
         assert_eq!(
             unsigned.inputs[0]

@@ -481,7 +481,9 @@ impl Interp {
 
         // An unrelated response is a protocol failure, never an inferred refusal.
         if !expect.matches(&response) {
-            return Err(map_error(bc::Error::NoErrorOrResult, kind));
+            return Err(HwiError::Device {
+                msg: "no error or result returned".to_owned(),
+            });
         }
         if let bc::Response::SignedPsbt(psbt) = &response {
             if prior_unsigned_tx != Some(psbt.unsigned_tx.compute_wtxid())

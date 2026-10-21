@@ -498,40 +498,41 @@ pub(crate) enum DeviceKind {
 
 /// Maps typed interpreter errors to the FFI surface without inspecting device messages.
 pub(crate) fn map_error(error: bc::Error, kind: DeviceKind) -> HwiError {
-    match error {
-        bc::Error::AuthenticationRefused => HwiError::AuthRefused,
-        bc::Error::UserCancelled => HwiError::UserRefused,
-        bc::Error::DeviceAlreadyUnlocked(_) => HwiError::DeviceAlreadyUnlocked,
-        // The command is missing data this API does not carry (a Ledger wallet policy).
-        bc::Error::MissingCommandInfo(context) => HwiError::InvalidInput {
-            msg: context.to_owned(),
-        },
-        bc::Error::InvalidInput(_) => HwiError::InvalidInput {
-            msg: format!("{kind:?}: invalid command input"),
-        },
-        bc::Error::Device(_) => HwiError::Device {
-            msg: format!("{kind:?}: device reported an error"),
-        },
-        bc::Error::UnexpectedResult(_, _) => HwiError::Device {
-            msg: format!("{kind:?}: unexpected response"),
-        },
-        bc::Error::Rpc(code, _) => HwiError::Device {
+    use bc::ErrorKind;
+    match (error.kind(), error.device_code()) {
+        (ErrorKind::AuthenticationRefused | ErrorKind::WrongPin, _) => HwiError::AuthRefused,
+        (ErrorKind::UserCancelled, _) => HwiError::UserRefused,
+        (ErrorKind::AlreadyUnlocked, _) => HwiError::DeviceAlreadyUnlocked,
+        // Preserve numeric Jade RPC diagnostics, never device-controlled messages or data.
+        (_, Some(bc::DeviceCode::Jade(code))) => HwiError::Device {
             msg: format!("{kind:?}: rpc error {code}"),
         },
-        bc::Error::Serialization(_) => HwiError::Device {
+        (
+            ErrorKind::MissingContext
+            | ErrorKind::Unsupported
+            | ErrorKind::InvalidInput
+            | ErrorKind::WrongNetwork,
+            _,
+        ) => HwiError::InvalidInput {
+            msg: format!("{kind:?}: invalid command input"),
+        },
+        (ErrorKind::UnexpectedResponse, _) => HwiError::Device {
+            msg: format!("{kind:?}: unexpected response"),
+        },
+        (ErrorKind::Serialization, _) => HwiError::Device {
             msg: format!("{kind:?}: protocol serialization failed"),
         },
-        bc::Error::UnsupportedDisplayAddress(_) => HwiError::Device {
+        (ErrorKind::UnsupportedDisplayAddress, _) => HwiError::Device {
             msg: format!("{kind:?}: unsupported address display"),
         },
-        bc::Error::Encryption(context) => HwiError::Device {
-            msg: format!("encryption error: {context}"),
+        (ErrorKind::Encryption, _) => HwiError::Device {
+            msg: format!("{kind:?}: encryption failed"),
         },
-        bc::Error::Request(context) => HwiError::Device {
-            msg: format!("request error: {context}"),
+        (ErrorKind::Transport, _) => HwiError::Device {
+            msg: format!("{kind:?}: request failed"),
         },
-        bc::Error::NoErrorOrResult => HwiError::Device {
-            msg: "no error or result returned".to_owned(),
+        _ => HwiError::Device {
+            msg: format!("{kind:?}: device reported an error"),
         },
     }
 }
@@ -843,19 +844,40 @@ mod tests {
             DeviceKind::Specter,
         ] {
             assert!(matches!(
-                map_error(bc::Error::UserCancelled, kind),
+                map_error(
+                    bc::Error::new(bc::ErrorKind::UserCancelled, "untrusted message")
+                        .with_device_code(bc::DeviceCode::Jade(-32000)),
+                    kind
+                ),
                 HwiError::UserRefused
             ));
-            assert!(matches!(
-                map_error(bc::Error::AuthenticationRefused, kind),
-                HwiError::AuthRefused
-            ));
             for source in [
-                bc::Error::NoErrorOrResult,
-                bc::Error::Rpc(-32000, None),
-                bc::Error::UnexpectedResult(Vec::new(), "got Refu".into()),
+                bc::ErrorKind::AuthenticationRefused,
+                bc::ErrorKind::WrongPin,
+            ] {
+                assert!(matches!(
+                    map_error(bc::Error::new(source, "untrusted message"), kind),
+                    HwiError::AuthRefused
+                ));
+            }
+            for source in [
+                bc::Error::new(bc::ErrorKind::Other, "User cancelled"),
+                bc::Error::new(bc::ErrorKind::Other, "")
+                    .with_device_code(bc::DeviceCode::Jade(-32000)),
+                bc::Error::new(bc::ErrorKind::UnexpectedResponse, "got Refu"),
             ] {
                 assert!(matches!(map_error(source, kind), HwiError::Device { .. }));
+            }
+            for source in [
+                bc::ErrorKind::MissingContext,
+                bc::ErrorKind::Unsupported,
+                bc::ErrorKind::InvalidInput,
+                bc::ErrorKind::WrongNetwork,
+            ] {
+                assert!(matches!(
+                    map_error(bc::Error::new(source, "untrusted message"), kind),
+                    HwiError::InvalidInput { .. }
+                ));
             }
         }
     }
@@ -864,29 +886,52 @@ mod tests {
     fn errors_never_leak_untrusted_strings() {
         let canary = "ffi-redaction-canary";
         for source in [
-            bc::Error::Device(canary.into()),
-            bc::Error::Serialization(canary.into()),
-            bc::Error::InvalidInput(canary.into()),
-            bc::Error::UnsupportedDisplayAddress(canary.into()),
-            bc::Error::Rpc(-32602, Some(canary.into())),
-            bc::Error::UnexpectedResult(canary.as_bytes().to_vec(), canary.into()),
+            bc::ErrorKind::UserCancelled,
+            bc::ErrorKind::AuthenticationRefused,
+            bc::ErrorKind::HostUnavailable,
+            bc::ErrorKind::Locked,
+            bc::ErrorKind::NotReady,
+            bc::ErrorKind::AlreadyUnlocked,
+            bc::ErrorKind::NotInitialized,
+            bc::ErrorKind::AlreadyInitialized,
+            bc::ErrorKind::WrongPin,
+            bc::ErrorKind::WrongNetwork,
+            bc::ErrorKind::Duplicate,
+            bc::ErrorKind::Unsupported,
+            bc::ErrorKind::UnsupportedDisplayAddress,
+            bc::ErrorKind::MissingContext,
+            bc::ErrorKind::InvalidInput,
+            bc::ErrorKind::Rejected,
+            bc::ErrorKind::DeviceFailure,
+            bc::ErrorKind::Protocol,
+            bc::ErrorKind::UnexpectedResponse,
+            bc::ErrorKind::Serialization,
+            bc::ErrorKind::Encryption,
+            bc::ErrorKind::Transport,
+            bc::ErrorKind::Disconnected,
+            bc::ErrorKind::Other,
         ] {
-            let invalid_input = matches!(&source, bc::Error::InvalidInput(_));
-            let rpc = matches!(&source, bc::Error::Rpc(..));
-            let error = map_error(source, DeviceKind::Coldcard);
-            let msg = match &error {
-                HwiError::InvalidInput { msg } if invalid_input => msg,
-                HwiError::Device { msg } if !invalid_input => msg,
-                _ => panic!("unexpected error category: {error:?}"),
-            };
-            assert!(!msg.contains(canary), "leaked error field: {error:?}");
+            let error = map_error(
+                bc::Error::new(source, canary).with_data(canary.as_bytes().to_vec()),
+                DeviceKind::Coldcard,
+            );
             assert!(!error.to_string().contains(canary));
-            if rpc {
-                assert!(msg.contains("-32602"), "RPC code was discarded");
-            }
+            assert!(!format!("{error:?}").contains(canary));
         }
         let error = map_error(
-            bc::Error::DeviceAlreadyUnlocked("ffi-redaction-canary"),
+            bc::Error::new(bc::ErrorKind::InvalidInput, canary)
+                .with_device_code(bc::DeviceCode::Jade(-32602))
+                .with_data(canary.as_bytes().to_vec()),
+            DeviceKind::Jade,
+        );
+        let HwiError::Device { msg } = &error else {
+            panic!("expected a Jade RPC error");
+        };
+        assert!(msg.contains("-32602"), "RPC code was discarded");
+        assert!(!error.to_string().contains(canary));
+        assert!(!format!("{error:?}").contains(canary));
+        let error = map_error(
+            bc::Error::new(bc::ErrorKind::AlreadyUnlocked, canary),
             DeviceKind::Ledger,
         );
         assert!(matches!(error, HwiError::DeviceAlreadyUnlocked));

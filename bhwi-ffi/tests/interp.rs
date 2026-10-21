@@ -155,17 +155,32 @@ fn ending_mid_command_is_rejected() {
 }
 
 #[test]
-fn a_protocol_failure_retires_the_interpreter() {
-    let interp = Interp::new_ledger();
-    interp
-        .start(HwiCommand::GetMasterFingerprint)
-        .expect("start");
-    // Not a status word the interpreter accepts for this command.
-    let error = interp
-        .exchange(apdu(&[], [0x6d, 0x00]))
-        .expect_err("bad status");
-    assert!(matches!(error, HwiError::Device { .. }), "got {error:?}");
-    assert!(matches!(interp.end(), Err(HwiError::BadState { .. })));
+fn runtime_input_and_protocol_errors_retire_the_interpreter() {
+    // The release distinguishes unsupported instructions from protocol errors.
+    for (status, unsupported) in [([0x6d, 0x00], true), ([0x6a, 0x87], false)] {
+        let interp = Interp::new_ledger();
+        interp
+            .start(HwiCommand::GetMasterFingerprint)
+            .expect("start");
+        let canary = "ffi-redaction-canary";
+        let error = interp
+            .exchange(apdu(canary.as_bytes(), status))
+            .expect_err("device status error");
+        assert!(
+            matches!(
+                (&error, unsupported),
+                (HwiError::InvalidInput { .. }, true) | (HwiError::Device { .. }, false)
+            ),
+            "got {error:?}"
+        );
+        assert!(!error.to_string().contains(canary));
+        assert!(!format!("{error:?}").contains(canary));
+        assert!(matches!(
+            interp.exchange(fingerprint_reply()),
+            Err(HwiError::BadState { .. })
+        ));
+        assert!(matches!(interp.end(), Err(HwiError::BadState { .. })));
+    }
 }
 
 #[test]
@@ -526,7 +541,7 @@ mod trezor_keepkey {
                     .unwrap();
                 assert!(matches!(
                     interp.exchange(frame(MessageType::Failure, &[8, code])),
-                    Err(HwiError::AuthRefused)
+                    Err(HwiError::UserRefused)
                 ));
             }
             let interp = device(keepkey, None);
@@ -535,19 +550,17 @@ mod trezor_keepkey {
                     positions: "1234".into(),
                 })
                 .unwrap();
-            let next = interp
-                .exchange(frame(MessageType::Failure, &[8, 7]))
-                .unwrap();
+            let result = interp.exchange(frame(MessageType::Failure, &[8, 7]));
             if keepkey {
-                assert!(next.is_none());
+                assert!(matches!(result, Err(HwiError::AuthRefused)));
             } else {
-                assert_eq!(next.unwrap().payload, api::get_features());
-                assert!(interp.exchange(features(false)).unwrap().is_none());
+                assert_eq!(result.unwrap().unwrap().payload, api::get_features());
+                assert!(matches!(
+                    interp.exchange(features(false)),
+                    Err(HwiError::AuthRefused)
+                ));
             }
-            assert!(matches!(
-                interp.end().unwrap(),
-                HwiResponse::DeviceAction { success: false }
-            ));
+            assert!(matches!(interp.end(), Err(HwiError::BadState { .. })));
         }
     }
 }

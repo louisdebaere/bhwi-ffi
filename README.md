@@ -29,6 +29,9 @@ fixtures; its I/O and runtime integration do not ship in the native library.
 
 The native library explicitly enables all seven core families. `Cargo.toml` and
 `Cargo.lock` pin core dependencies and UniFFI; all seven have FFI constructors.
+The core [`bhwi`](https://crates.io/crates/bhwi/0.1.0) and test-only
+[`bhwi-async`](https://crates.io/crates/bhwi-async/0.1.0) dependencies use the
+crates.io 0.1.0 release.
 
 ## Supported devices and capabilities
 
@@ -159,7 +162,8 @@ AlreadyUnlocked returns TaskDone only at that unlock boundary.
 A locked T may still report `needs_pin_sent=true`: do not show it a host keypad.
 One/KeepKey use `promptPin()` then `sendPin(positions)` over the **same physical
 connection**, without intervening Initialize/unlock. Positions are digits 1–9 on
-a blank keypad, not the literal PIN. False means authentication rejection.
+a blank keypad, not the literal PIN. A wrong PIN raises `AuthRefused`; device or
+PIN-entry cancellation raises `UserRefused`, rather than returning false.
 PIN commands do not overwrite the chosen future passphrase mode; ordinary unlock
 uses no recovery host events, seed-administration API or FFI-owned dialogs.
 Registration and descriptor address display are explicitly unsupported for these
@@ -265,7 +269,7 @@ errors are not reusable preflight merely because they report `InvalidInput`.
 
 Rust's structured `HwiError` distinguishes `Device`, `UserRefused`, `AuthRefused`,
 `DeviceAlreadyUnlocked`, `InvalidInput`, `BadState` and `Internal`. Core
-`UserCancelled` maps directly to `UserRefused`, without parsing device strings or
+`ErrorKind::UserCancelled` maps directly to `UserRefused`, without parsing device strings or
 inferring refusal from missing results. `HwiSession.unlock` alone treats typed
 `DeviceAlreadyUnlocked` as benign; other commands propagate it. These become Kotlin
 `HwiException` variants. Transport and HTTP failures belong to the host.
@@ -276,7 +280,8 @@ model identifier), `initialized`, `networks`, `label`,
 unknown (`None`) values.
 
 Messages in these structured `HwiError` values do not carry raw protocol payloads
-or key material. This guarantee does **not** cover unexpected failures: UniFFI
+or key material; upstream error messages and data are never forwarded. This
+guarantee does **not** cover unexpected failures: UniFFI
 catches unwinding panics and reports them separately as Kotlin `InternalException`,
 which can preserve panic text. Aborts and out-of-memory failures are not made
 recoverable by that boundary.
@@ -674,11 +679,11 @@ gate is not evidence that instrumentation ran.
 
 ### Local BHWI checkout
 
-For a sibling core checkout, add this local override to the workspace `Cargo.toml`;
-its patch URL must match the pinned dependency URL:
+For a sibling core checkout with a compatible package version, add this local
+crates.io override to the workspace `Cargo.toml`:
 
 ```toml
-[patch."https://github.com/trevarj/bhwi"]
+[patch.crates-io]
 bhwi = { path = "../bhwi/bhwi" }
 bhwi-async = { path = "../bhwi/bhwi-async" }
 ```

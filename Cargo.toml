@@ -7,8 +7,8 @@ authors = ["Edouard Paris <m@edouard.paris>", "Trevor Arjeski <tmarjeski@gmail.c
 license-file = "LICENSE"
 
 [workspace.dependencies]
-bhwi = { git = "https://github.com/trevarj/bhwi", rev = "baa7111d6fb76cc0da02c907ddbb75856e4aac8c", default-features = false }
-bhwi-async = { git = "https://github.com/trevarj/bhwi", rev = "baa7111d6fb76cc0da02c907ddbb75856e4aac8c" }
+bhwi = { version = "0.1.0", default-features = false }
+bhwi-async = "0.1.0"
 async-trait = "0.1"
 futures = "0.3"
 hex = "0.4.3"
