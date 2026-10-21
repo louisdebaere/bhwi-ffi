@@ -259,6 +259,16 @@ impl HwiCommand {
                 format,
             } => {
                 let path = parse_path(&path)?;
+                if kind == DeviceKind::Ledger
+                    && !matches!(
+                        path.as_ref(),
+                        [_, _, _, ChildNumber::Normal { index: 0 | 1 }, _]
+                    )
+                {
+                    return Err(HwiError::invalid(
+                        "Ledger address display requires exactly five path levels and an unhardened change branch of 0 or 1",
+                    ));
+                }
                 if kind == DeviceKind::KeepKey
                     && (matches!(format, Some(AddressFormat::Taproot))
                         || (format.is_none()
@@ -957,6 +967,43 @@ mod tests {
             .plan(DeviceKind::Ledger),
             Err(HwiError::InvalidInput { .. })
         ));
+    }
+
+    #[test]
+    fn ledger_address_path_guard_does_not_restrict_other_families_or_xpubs() {
+        for path in [
+            "m/84'/1'/0'",
+            "m/84'/1'/0'/0/7/8",
+            "m/84'/1'/0'/2/7",
+            "m/84'/1'/0'/1'/7",
+        ] {
+            for kind in [
+                DeviceKind::Coldcard,
+                DeviceKind::BitBox,
+                DeviceKind::Jade,
+                DeviceKind::Trezor,
+                DeviceKind::KeepKey,
+                DeviceKind::Specter,
+            ] {
+                assert!(
+                    HwiCommand::DisplayAddress {
+                        path: path.into(),
+                        display: true,
+                        format: None,
+                    }
+                    .plan(kind)
+                    .is_ok()
+                );
+            }
+            assert!(
+                HwiCommand::GetXpub {
+                    path: path.into(),
+                    display: false,
+                }
+                .plan(DeviceKind::Ledger)
+                .is_ok()
+            );
+        }
     }
 
     #[test]

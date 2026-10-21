@@ -66,11 +66,14 @@ without leading/trailing spaces; only Ledger default-policy contexts permit an
 empty name. Unsupported descriptor/raw-multisig routes fail through the core
 adapter, not a no-op.
 
-Ledger `DisplayAddress` by path is limited to standard five-level
-`purpose'/coin'/account'/change/index` paths. The pinned core selects the first
-three components as the account and the fourth/fifth as change/index; it ignores
-trailing components, so arbitrary-depth paths are not faithfully supported.
-This limitation does not apply to `GetXpub` or explicit descriptor-policy display.
+Ledger `DisplayAddress` by path requires exactly five levels:
+`purpose'/coin'/account'/change/index`, with an unhardened `change` of `0` or `1`.
+Shorter or longer paths, other change values and hardened change branches return
+`InvalidInput` before any device request, for both values of `display`. Rejected
+paths are not echoed in errors and do not consume the interpreter. This prevents
+the pinned core from ignoring trailing levels or coercing other branches to receive.
+This restriction does not apply to other device families, `GetXpub` or explicit
+descriptor-policy display.
 
 `SignPsbt { psbt_base64, wallet_policy }` and Kotlin
 `signPsbt(psbtBase64, walletPolicy)` require the second argument explicitly.

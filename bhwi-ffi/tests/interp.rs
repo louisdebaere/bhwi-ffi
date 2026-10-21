@@ -74,17 +74,42 @@ fn ledger_fingerprint_round_trips_without_a_device() {
 fn ledger_refusal_is_typed() {
     // Address display resolves the wallet policy first (fingerprint, then account xpub);
     // the device denies the final GET_WALLET_ADDRESS with 0x6985.
-    let error = drive(
-        &Interp::new_ledger(),
-        HwiCommand::DisplayAddress {
-            path: ADDRESS_PATH.to_string(),
-            display: true,
-            format: None,
-        },
-        vec![fingerprint_reply(), xpub_reply(), apdu(&[], SW_DENY)],
-    )
-    .expect_err("device denied");
-    assert!(matches!(error, HwiError::UserRefused), "got {error:?}");
+    for (path, branch) in [(ADDRESS_PATH, 0), ("m/84'/1'/0'/1/7", 1)] {
+        for display in [false, true] {
+            let interp = Interp::new_ledger();
+            let transmit = interp
+                .start(HwiCommand::DisplayAddress {
+                    path: path.into(),
+                    display,
+                    format: None,
+                })
+                .expect("valid five-level path");
+            assert_eq!(transmit.payload, [0xe1, 5, 0, 1, 0]);
+            let transmit = interp
+                .exchange(fingerprint_reply())
+                .unwrap()
+                .expect("account xpub request");
+            assert_eq!(
+                transmit.payload,
+                hex::decode("e10000010e0003800000548000000180000000").unwrap()
+            );
+            let transmit = interp
+                .exchange(xpub_reply())
+                .unwrap()
+                .expect("wallet address request");
+            assert_eq!(
+                &transmit.payload[..6],
+                &[0xe1, 3, 0, 1, 70, u8::from(display)]
+            );
+            let index: u32 = if branch == 0 { 0 } else { 7 };
+            assert_eq!(transmit.payload[70], branch);
+            assert_eq!(&transmit.payload[71..], &index.to_be_bytes());
+            let error = interp
+                .exchange(apdu(&[], SW_DENY))
+                .expect_err("device denied");
+            assert!(matches!(error, HwiError::UserRefused), "got {error:?}");
+        }
+    }
 }
 
 #[test]
@@ -255,6 +280,60 @@ fn invalid_input_leaves_the_interpreter_usable() {
         panic!("expected a fingerprint");
     };
     assert_eq!(hex, FINGERPRINT);
+}
+
+#[test]
+fn ledger_address_path_rejection_is_redacted_and_leaves_the_interpreter_usable() {
+    for display in [false, true] {
+        let interp = Interp::new_ledger();
+        for path in [
+            "m",
+            "m/84'",
+            "m/84'/1'",
+            ACCOUNT_PATH,
+            "m/84'/1'/0'/0",
+            "m/84'/1'/0'/0/7/8",
+            "m/84'/1'/0'/0/7/8/9",
+            "m/84'/1'/0'/2/7",
+            "m/84'/1'/0'/2147483647/7",
+            "m/84'/1'/0'/0'/7",
+            "m/84'/1'/0'/1'/7",
+            "m/84'/1'/0'/2'/7",
+        ] {
+            let error = interp
+                .start(HwiCommand::DisplayAddress {
+                    path: path.into(),
+                    display,
+                    format: None,
+                })
+                .expect_err("invalid Ledger address path must return no transmit");
+            let HwiError::InvalidInput { ref msg } = error else {
+                panic!("expected invalid input, got {error:?}");
+            };
+            assert_eq!(
+                msg,
+                "Ledger address display requires exactly five path levels and an unhardened change branch of 0 or 1"
+            );
+            if path != "m" {
+                assert!(!error.to_string().contains(path));
+                assert!(!format!("{error:?}").contains(path));
+            }
+            assert!(matches!(
+                interp.exchange(Vec::new()),
+                Err(HwiError::BadState { .. })
+            ));
+        }
+        let response = drive(
+            &interp,
+            HwiCommand::GetMasterFingerprint,
+            vec![fingerprint_reply()],
+        )
+        .expect("fingerprint after rejected address paths");
+        let HwiResponse::Fingerprint { hex } = response else {
+            panic!("expected a fingerprint");
+        };
+        assert_eq!(hex, FINGERPRINT);
+    }
 }
 
 #[test]
