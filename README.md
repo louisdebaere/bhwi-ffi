@@ -38,7 +38,7 @@ crates.io 0.1.0 release.
 | Host | Status | Evidence and limits |
 |---|---|---|
 | Kotlin / Android (arm64-v8a, x86_64) | Experimental baseline | JVM fixture replay and Android build/instrumentation tooling; hardware behavior is not guaranteed. Run the separate instrumentation script to execute emulator tests. |
-| Swift / iOS 16+ (arm64 device, arm64 simulator) | **UNTESTED** on physical devices | Apple build, simulator XCTest, runtime and device signing are **unverified**. Local XCFramework and caller-owned adapters are required. |
+| Swift / iOS 16+ (arm64 device, arm64 simulator) | Experimental | Local XCFramework and simulator replay. Physical hardware, real transport adapters and device signing remain unverified. |
 | Swift / macOS | Unsupported | No macOS slice in the XCFramework; the package does not support macOS. |
 
 ## Supported devices and capabilities
@@ -599,6 +599,8 @@ On an Apple Silicon Mac, from the repository root:
 bash tools/build-ios.sh
 # Add this directory as a local Swift package dependency in Xcode.
 bash tools/check-ios.sh
+# With a Swift 6 compiler, also check host and tests in strict mode.
+bash tools/check-ios.sh SWIFT_VERSION=6.0 SWIFT_STRICT_CONCURRENCY=complete SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
 ```
 
 The builder uses locked Cargo resolution, generates
@@ -609,11 +611,15 @@ after cloning or changing the native API. The package cannot resolve from a
 remote checkout without those artifacts. There is no Intel simulator or macOS
 slice. `check-ios.sh` selects an available iPhone simulator and runs XCTest;
 override selection with `BHWI_IOS_DESTINATION='platform=iOS Simulator,name=iPhone 16'`.
-Apple artifact builds and simulator execution remain unverified.
+The compatibility and lifecycle tests use recorded and synthetic data. They
+exercise the native bindings without requiring a hardware wallet.
 
 Swift exposes `unlock`, `getInfo`, `getMasterFingerprint`, `getExtendedPubkey`,
 `displayAddress`, `signMessage`, `signPsbt` and BitBox02 pairing export, subject
-to the native command/device limitations above (notably no Ledger PSBT signing).
+to the native command/device limitations above. Pass the wallet policy explicitly
+to `signPsbt`. Ledger requires a V2 policy, including for default singlesig.
+Pass `nil` for context-free signing. Unsupported host prompts fail with
+`HwiError.BadState` before reaching device or HTTP adapters.
 For example, a **caller-owned testnet wallet** can supply an unsigned PSBT and
 a caller-owned Jade BLE serial adapter and trusted PIN-server HTTP bridge:
 
@@ -627,7 +633,7 @@ func signOnJade(
     serial: jadeBleStream, http: trustedPinBridge, network: .testnet)
   do {
     try await session.unlock(network: .testnet)
-    let signed = try await session.signPsbt(testnetPsbtBase64)
+    let signed = try await session.signPsbt(testnetPsbtBase64, walletPolicy: nil)
     await session.disconnect()
     return signed
   } catch {
@@ -648,18 +654,35 @@ The caller supplies `HidChannel` (Ledger/Coldcard/BitBox02 USB), `BleChannel`
 (Ledger BLE), `SerialStream` (Jade serial/BLE), and `HttpBridge` (Jade PIN
 server). Generic USB HID is not available to ordinary iOS apps; USB factories
 need an allowed accessory mechanism. No platform transport ships here.
-Transport implementations must honor requested read sizes, fail on EOF, avoid
-leaking payloads in errors, cooperate with task cancellation and unblock their
-own I/O. `HwiSession` serializes commands and pairing export; `disconnect()`
-does not cancel an in-flight command or close transport. Cancel the operation,
-unblock I/O if necessary, await completion, disconnect, then dispose the
-caller-owned transport. Native constructors/helpers are synchronous and belong
-off the main actor. Keep BitBox02 pairing key material in secure storage.
+
+Use one `HwiSession` per connection. It queues commands and pairing export
+across suspension points. Use `Sendable` adapters and a `@Sendable` pairing callback.
+Marshal UI work to the main actor. Run synchronous native factories
+and helpers off the main actor. Store BitBox02 pairing keys securely.
+
+Adapters must respect requested read sizes, report EOF, redact errors and
+unblock their own I/O on cancellation. A callback adapter can use
+`withTaskCancellationHandler` to abort the pending operation and resume its
+continuation exactly once. Handle cancellation before registration too.
+Tag callbacks by operation and connection so a late reply cannot reach a new
+read. Never share a link between sessions or interleave raw `Hwi.runCommand` calls.
+
+Cancelling a queued call leaves the active command alone. Cancelling an active
+exchange or throwing a transport error retires the session before another
+command can write. If cancellation was requested when an aborted read throws,
+the caller receives `CancellationError`. A device refusal remains `HwiError.UserRefused`.
+Reset or replace an interrupted connection before creating a new session.
+Never retry a signing request automatically.
+
+`disconnect()` is idempotent and rejects queued and future calls immediately.
+An active call can still finish. For teardown, cancel it, unblock I/O, await
+completion, disconnect and dispose the caller-owned transport. A running
+synchronous native call cannot be preempted.
 
 The Linux gate additionally checks Swift binding/header/module-map
 **generation** against host metadata; it neither builds the iOS XCFramework
-nor compiles Swift. Apple simulator replay, iOS runtime and physical-device
-signing still require the Apple gate and a signed app with real adapters.
+nor compiles Swift. Run the Apple gate separately. Physical-device signing
+requires a signed app with real adapters.
 
 Host-source verification on Linux x86_64 with Swift 5.10.1 passed all 31 XCTest
 cases against the real generated bindings and Rust library, using a temporary

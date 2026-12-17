@@ -3,7 +3,7 @@ import Foundation
 /// One logical request/response exchange over caller-owned I/O.
 /// Serialize exchanges; links are not safe for concurrent commands. Cancellation is
 /// cooperative: adapters must unblock their own platform I/O when a task is cancelled.
-public protocol Link: AnyObject {
+public protocol Link: AnyObject, Sendable {
   func exchange(payload: Data, encrypted: Bool) async throws -> Data
 }
 
@@ -292,7 +292,7 @@ public final class BitBoxHidLink: Link {
   private static let responseNack: UInt8 = 0x03
 }
 
-public final class JadeSerialLink: Link {
+public actor JadeSerialLink: Link {
   private let stream: SerialStream
   private var pending = Data()
 
@@ -328,7 +328,7 @@ public final class JadeSerialLink: Link {
   private static let chunkLength = 1024
 }
 
-public final class LedgerBleLink: Link {
+public actor LedgerBleLink: Link {
   private let channel: BleChannel
   private var negotiatedFrameSize: Int?
 

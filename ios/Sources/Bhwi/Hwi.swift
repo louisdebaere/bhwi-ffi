@@ -5,11 +5,11 @@ import Foundation
 public enum Hwi {
   /// The callback runs synchronously off the main actor, before the next payload.
   /// Marshal UI updates to the main actor in the callback.
-  public struct Pairing {
+  public struct Pairing: Sendable {
     public let noise: any NoiseHandleProtocol
-    public let onCode: (String) -> Void
+    public let onCode: @Sendable (String) -> Void
 
-    public init(noise: any NoiseHandleProtocol, onCode: @escaping (String) -> Void) {
+    public init(noise: any NoiseHandleProtocol, onCode: @escaping @Sendable (String) -> Void) {
       self.noise = noise
       self.onCode = onCode
     }
@@ -31,7 +31,14 @@ public enum Hwi {
     var transmit = try interp.start(cmd: command)
     while true {
       try Task.checkCancellation()
-      let reply = try await deliver(transmit: transmit, link: link, http: http)
+      let reply: Data
+      do {
+        reply = try await deliver(transmit: transmit, link: link, http: http)
+      } catch {
+        // Aborting a pending platform read can surface as a disconnect.
+        try Task.checkCancellation()
+        throw error
+      }
       try Task.checkCancellation()
       let next = try interp.exchange(reply: reply)
       try Task.checkCancellation()
@@ -52,6 +59,8 @@ public enum Hwi {
     switch transmit.recipient {
     case .device:
       return try await link.exchange(payload: transmit.payload, encrypted: transmit.encrypted)
+    case .host:
+      throw HwiError.BadState(msg: "host interaction is unsupported by this wallet host")
     case .pinServer(let url):
       // Jade supplies this URL; never hand a cleartext or credential-bearing URL
       // to an HTTP adapter. The adapter must still restrict its trusted hosts.

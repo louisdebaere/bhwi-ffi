@@ -45,7 +45,7 @@ private actor OrderLink: Link {
   }
 }
 
-private final class CancellingBitBoxLink: Link {
+private actor CancellingBitBoxLink: Link {
   private(set) var payloads: [Data] = []
 
   func exchange(payload: Data, encrypted _: Bool) async throws -> Data {
@@ -153,7 +153,8 @@ final class HwiTests: XCTestCase {
       _ = try await command.value
       XCTFail("expected cancellation")
     } catch is CancellationError {
-      XCTAssertEqual(link.payloads, [Data("u".utf8), Data("h".utf8)])
+      let payloads = await link.payloads
+      XCTAssertEqual(payloads, [Data("u".utf8), Data("h".utf8)])
       // Consuming the handshake reply would generate the host private key.
       XCTAssertNil(try noise.export().privkey)
     }
@@ -161,10 +162,14 @@ final class HwiTests: XCTestCase {
 
   func testUntrustedPinServerUrlNeverReachesHttpAdapter() async {
     let http = FakeHttp(reply: Data())
-    for url in ["http://pin.example.test", "https://user:secret@pin.example.test",
-                "file:///etc/passwd", "https://pin.example.test/path#fragment"] {
+    for url in [
+      "http://pin.example.test", "https://user:secret@pin.example.test",
+      "file:///etc/passwd", "https://pin.example.test/path#fragment",
+    ] {
       let interp = FakeInterp(
-        transmits: [Transmit(payload: Data([1]), encrypted: false, recipient: .pinServer(url: url))],
+        transmits: [
+          Transmit(payload: Data([1]), encrypted: false, recipient: .pinServer(url: url))
+        ],
         response: .taskDone
       )
       do {
