@@ -67,8 +67,9 @@ public actor HwiSession {
     return base64
   }
 
-  public func signPsbt(_ psbtBase64: String) async throws -> String {
-    guard case .signedPsbt(let signed) = try await run(.signPsbt(psbtBase64: psbtBase64)) else {
+  public func signPsbt(_ psbtBase64: String, walletPolicy: WalletPolicy?) async throws -> String {
+    let command = HwiCommand.signPsbt(psbtBase64: psbtBase64, walletPolicy: walletPolicy)
+    guard case .signedPsbt(let signed) = try await run(command) else {
       throw unexpectedResponse()
     }
     return signed

@@ -613,7 +613,10 @@ Apple artifact builds and simulator execution remain unverified.
 
 Swift exposes `unlock`, `getInfo`, `getMasterFingerprint`, `getExtendedPubkey`,
 `displayAddress`, `signMessage`, `signPsbt` and BitBox02 pairing export, subject
-to the native command/device limitations above (notably no Ledger PSBT signing).
+to the native command/device limitations above. Pass the wallet policy explicitly
+to `signPsbt`. Ledger requires a V2 policy, including for default singlesig.
+Pass `nil` for context-free signing. Unsupported host prompts fail with
+`HwiError.BadState` before reaching device or HTTP adapters.
 For example, a **caller-owned testnet wallet** can supply an unsigned PSBT and
 a caller-owned Jade BLE serial adapter and trusted PIN-server HTTP bridge:
 
@@ -627,7 +630,7 @@ func signOnJade(
     serial: jadeBleStream, http: trustedPinBridge, network: .testnet)
   do {
     try await session.unlock(network: .testnet)
-    let signed = try await session.signPsbt(testnetPsbtBase64)
+    let signed = try await session.signPsbt(testnetPsbtBase64, walletPolicy: nil)
     await session.disconnect()
     return signed
   } catch {

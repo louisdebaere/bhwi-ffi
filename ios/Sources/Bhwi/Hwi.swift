@@ -52,6 +52,8 @@ public enum Hwi {
     switch transmit.recipient {
     case .device:
       return try await link.exchange(payload: transmit.payload, encrypted: transmit.encrypted)
+    case .host:
+      throw HwiError.BadState(msg: "host interaction is unsupported by this wallet host")
     case .pinServer(let url):
       // Jade supplies this URL; never hand a cleartext or credential-bearing URL
       // to an HTTP adapter. The adapter must still restrict its trusted hosts.
