@@ -40,17 +40,79 @@ private actor GatedLedgerHid: HidChannel {
   }
 }
 
-private extension HwiSession {
-  func fingerprint(entered: XCTestExpectation) async throws -> String {
+extension HwiSession {
+  fileprivate func fingerprint(entered: XCTestExpectation) async throws -> String {
     entered.fulfill()
     return try await getMasterFingerprint()
   }
 
   // Called after `entered` to ensure the actor has suspended in the queued command.
-  func synchronize() {}
+  fileprivate func synchronize() {}
+
+  // Keep the queued task's cancellation handler from reentering before disconnect.
+  fileprivate func cancelThenDisconnect(_ waiter: Task<String, Error>) {
+    waiter.cancel()
+    disconnect()
+  }
 }
 
 final class SessionTests: XCTestCase {
+  func testDisconnectRejectsQueuedAndNewCallsWhileCurrentReadIsPending() async throws {
+    let reports: ReportFixture = try fixture("ledger_get_master_fingerprint.json")
+    let entered = expectation(description: "active command reached transport")
+    let queued = expectation(description: "second command entered the session")
+    let rejected = expectation(description: "queued and new commands rejected before release")
+    rejected.expectedFulfillmentCount = 2
+    let channel = GatedLedgerHid(reply: Data(hex: reports.reads[0]), entered: entered)
+    let session = HwiSession.ledgerUSB(hid: channel)
+    let active = Task { try await session.getMasterFingerprint() }
+    await fulfillment(of: [entered], timeout: 3)
+    let waiting = Task {
+      defer { rejected.fulfill() }
+      return try await session.fingerprint(entered: queued)
+    }
+    await fulfillment(of: [queued], timeout: 3)
+    await session.synchronize()
+    await session.disconnect()
+    await session.disconnect()
+    let later = Task {
+      defer { rejected.fulfill() }
+      return try await session.getMasterFingerprint()
+    }
+    await fulfillment(of: [rejected], timeout: 3)
+    await channel.release()
+    let result = try await active.value
+    XCTAssertEqual(result, reports.expected)
+    for command in [waiting, later] {
+      do {
+        _ = try await command.value
+        XCTFail("Disconnected session accepted a command")
+      } catch HwiError.BadState {}
+    }
+  }
+
+  func testCancellationAlreadyRequestedWhenDisconnectDrainsQueue() async throws {
+    let reports: ReportFixture = try fixture("ledger_get_master_fingerprint.json")
+    let entered = expectation(description: "active command reached transport")
+    let queued = expectation(description: "waiter entered the session")
+    let channel = GatedLedgerHid(reply: Data(hex: reports.reads[0]), entered: entered)
+    let session = HwiSession.ledgerUSB(hid: channel)
+    let active = Task { try await session.getMasterFingerprint() }
+    await fulfillment(of: [entered], timeout: 3)
+    let waiter = Task { try await session.fingerprint(entered: queued) }
+    await fulfillment(of: [queued], timeout: 3)
+    await session.synchronize()
+    await session.cancelThenDisconnect(waiter)
+    await channel.release()
+    _ = try await active.value
+    do {
+      _ = try await waiter.value
+      XCTFail("Cancelled waiter ran")
+    } catch {
+      XCTAssertTrue(error is CancellationError, "Disconnect masked queued cancellation")
+    }
+  }
+
   func testLedgerSessionReplaysRustFixture() async throws {
     let reports: ReportFixture = try fixture("ledger_get_master_fingerprint.json")
     let channel = ScriptedHid(reads: reports.reads.map(Data.init(hex:)))

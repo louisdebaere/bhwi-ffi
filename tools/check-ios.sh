@@ -28,4 +28,4 @@ fi
 bash ./tools/build-ios.sh
 
 echo "==> XCTest ($destination)"
-xcodebuild -scheme Bhwi -destination "$destination" test
+xcodebuild -scheme Bhwi -destination "$destination" "$@" test

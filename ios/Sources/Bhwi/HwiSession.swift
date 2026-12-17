@@ -1,21 +1,21 @@
 import Foundation
 
-/// Connected device facade. Actor isolation serializes commands and state-handle access.
+/// One session per connection. The command queue holds admission across actor suspension.
 public actor HwiSession {
-  private var makeInterp: (() throws -> Interp)?
+  private var makeInterp: (@Sendable () throws -> Interp)?
   private let link: any Link
   private let http: (any HttpBridge)?
   private var noise: NoiseHandle?
-  private let onPairingCode: ((String) -> Void)?
+  private let onPairingCode: (@Sendable (String) -> Void)?
   private var commandRunning = false
   private var commandWaiters: [(UUID, CheckedContinuation<Void, Error>)] = []
 
   private init(
-    makeInterp: @escaping () throws -> Interp,
+    makeInterp: @escaping @Sendable () throws -> Interp,
     link: any Link,
     http: (any HttpBridge)? = nil,
     noise: NoiseHandle? = nil,
-    onPairingCode: ((String) -> Void)? = nil
+    onPairingCode: (@Sendable (String) -> Void)? = nil
   ) {
     self.makeInterp = makeInterp
     self.link = link
@@ -80,51 +80,70 @@ public actor HwiSession {
     try await acquireCommand()
     defer { releaseCommand() }
     try Task.checkCancellation()
-    guard makeInterp != nil else { throw HwiError.BadState(msg: "session is disconnected") }
+    guard makeInterp != nil else { throw Self.disconnected }
     guard let noise else {
       throw HwiError.BadState(msg: "this session has no BitBox02 pairing state")
     }
     return try noise.export()
   }
 
-  /// Idempotent; does not cancel a command or close the caller-owned transport.
+  private static let disconnected = HwiError.BadState(msg: "session is disconnected")
+
+  /// Reject queued and future calls. Does not cancel a running command or close the transport.
   /// Cancel the command task, unblock platform I/O if needed, and await its completion
   /// before disconnecting and disposing the transport.
   public func disconnect() {
     makeInterp = nil
     noise = nil
+    for (_, waiter) in commandWaiters { waiter.resume(throwing: Self.disconnected) }
+    commandWaiters.removeAll()
   }
 
   private func run(_ command: HwiCommand) async throws -> HwiResponse {
     try await acquireCommand()
     defer { releaseCommand() }
     try Task.checkCancellation()
-    guard let makeInterp else { throw HwiError.BadState(msg: "session is disconnected") }
+    guard let makeInterp else { throw Self.disconnected }
     let pairing = noise.flatMap { noise in
       onPairingCode.map { Hwi.Pairing(noise: noise, onCode: $0) }
     }
-    return try await Hwi.runCommand(
-      interp: try makeInterp(),
-      command: command,
-      link: link,
-      http: http,
-      pairing: pairing
-    )
+    do {
+      return try await Hwi.runCommand(
+        interp: try makeInterp(),
+        command: command,
+        link: link,
+        http: http,
+        pairing: pairing
+      )
+    } catch {
+      // Transport failures and active cancellation can leave unread frames.
+      // Retire this session before the next waiter can acquire the connection.
+      if !(error is HwiError) { disconnect() }
+      throw error
+    }
   }
 
   private func acquireCommand() async throws {
     try Task.checkCancellation()
+    guard makeInterp != nil else { throw Self.disconnected }
     if !commandRunning {
       commandRunning = true
       return
     }
     let id = UUID()
-    try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-        commandWaiters.append((id, continuation))
+    do {
+      try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation {
+          (continuation: CheckedContinuation<Void, Error>) in
+          commandWaiters.append((id, continuation))
+        }
+      } onCancel: {
+        Task { await self.cancelWaiter(id) }
       }
-    } onCancel: {
-      Task { await self.cancelWaiter(id) }
+    } catch {
+      // Disconnect can drain the queue before cancelWaiter gets the actor.
+      try Task.checkCancellation()
+      throw error
     }
   }
 
@@ -166,7 +185,7 @@ public actor HwiSession {
   public static func bitboxUSB(
     hid: any HidChannel,
     network: Network,
-    onPairingCode: @escaping (String) -> Void,
+    onPairingCode: @escaping @Sendable (String) -> Void,
     noiseConfig: NoiseConfig? = nil
   ) throws -> HwiSession {
     let noise = try NoiseHandle(config: noiseConfig)
